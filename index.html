@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>かんたんドラゴンクエスト風RPG</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #000; color: #fff;
+    font-family: "Courier New", monospace;
+    overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+  }
+  #game {
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    min-height: 100%;
+    gap: 8px; padding: 8px;
+  }
+  canvas {
+    background: #000;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    border: 2px solid #555;
+    max-width: 100%;
+    touch-action: none;
+  }
+  /* ドラクエ風メッセージ枠 */
+  .dq-box {
+    border: 3px solid #fff;
+    border-radius: 6px;
+    background: #000;
+    padding: 8px 12px;
+    line-height: 1.6;
+  }
+  #hud {
+    width: 512px; max-width: 100%;
+    display: flex; gap: 8px;
+  }
+  #status { flex: 0 0 150px; font-size: 14px; }
+  #status .row { display: flex; justify-content: space-between; }
+  #message {
+    flex: 1; min-height: 92px; font-size: 15px;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  #commands {
+    display: none;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px 24px;
+    font-size: 15px;
+  }
+  #commands .cmd { padding: 1px 6px; cursor: pointer; }
+  #commands .cmd.sel::before { content: "▶"; margin-right: 4px; }
+  #commands .cmd:not(.sel)::before { content: "\00a0"; margin-right: 4px; }
+  #title { font-size: 14px; color: #6cf; letter-spacing: 1px; }
+  /* スマホ用方向キー */
+  #touch {
+    display: none;
+    width: 512px; max-width: 100%;
+    justify-content: space-between; align-items: center;
+    margin-top: 4px;
+  }
+  #dpad { display: grid; grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(3, 48px); gap: 4px; }
+  #dpad button, #abtn button {
+    background: #222; color: #fff; border: 2px solid #777; border-radius: 8px;
+    font-size: 18px; font-family: inherit;
+  }
+  #dpad button:active, #abtn button:active { background: #555; }
+  #dpad .blank { visibility: hidden; }
+  #abtn button { width: 80px; height: 56px; }
+  .hint { font-size: 12px; color: #888; }
+  @media (hover: none) and (pointer: coarse) {
+    #touch { display: flex; }
+  }
+</style>
+</head>
+<body>
+<div id="game">
+  <div id="title">かんたん ドラゴンクエスト風 RPG</div>
+  <canvas id="screen" width="512" height="384"></canvas>
+  <div id="hud">
+    <div id="status" class="dq-box">
+      <div class="row"><span>なまえ</span><span id="st-name">ゆうしゃ</span></div>
+      <div class="row"><span>Lv</span><span id="st-lv">1</span></div>
+      <div class="row"><span>HP</span><span id="st-hp">15</span></div>
+      <div class="row"><span>MP</span><span id="st-mp">0</span></div>
+      <div class="row"><span>G</span><span id="st-g">0</span></div>
+      <div class="row"><span>E</span><span id="st-e">0</span></div>
+    </div>
+    <div id="message" class="dq-box">
+      <div id="msg-text"></div>
+      <div id="commands"></div>
+    </div>
+  </div>
+  <div id="touch">
+    <div id="dpad">
+      <span class="blank"></span><button data-k="ArrowUp">▲</button><span class="blank"></span>
+      <button data-k="ArrowLeft">◀</button><span class="blank"></span><button data-k="ArrowRight">▶</button>
+      <span class="blank"></span><button data-k="ArrowDown">▼</button><span class="blank"></span>
+    </div>
+    <div id="abtn">
+      <button data-k="Enter">けってい</button>
+    </div>
+  </div>
+  <div class="hint">操作: 矢印キーで移動 / Enter（またはZ）で決定・けってい / スマホは画面下のボタン</div>
+</div>
+
+<script>
+"use strict";
+(function () {
+  const TILE = 32;            // 1マスのピクセル
+  const VW = 16, VH = 12;     // 画面に映るマス数 (512x384)
+  const canvas = document.getElementById("screen");
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+
+  // ====== マップ定義 ======
+  // 0:草原 1:森 2:山(進入不可) 3:水(進入不可) 4:城 5:町
+  const MAP = [
+    "2222222222222222222222",
+    "2000000110000003330002",
+    "2011000110000033330002",
+    "2011000000000033300002",
+    "2000005000000000000002",
+    "2000000000111000000002",
+    "2000000001111000033002",
+    "2000220001110000333002",
+    "2002220000000000033002",
+    "2000000000022000000002",
+    "2000000000022000000004",
+    "2000110000000000000002",
+    "2000110000003330000002",
+    "2000000000033330000002",
+    "2000000110000300000002",
+    "2222222222222222222222",
+  ];
+  const MAP_W = MAP[0].length, MAP_H = MAP.length;
+  function tileAt(x, y) {
+    if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) return 2;
+    return parseInt(MAP[y][x], 10);
+  }
+  const BLOCKED = { 2: true, 3: true };
+
+  // ====== プレイヤー ======
+  const player = {
+    x: 2, y: 1, dir: "down",
+    name: "ゆうしゃ",
+    lv: 1, exp: 0, gold: 0,
+    hp: 15, maxhp: 15, mp: 5, maxmp: 5,
+    atk: 5, def: 4,
+    herbs: 3,            // やくそう
+    knowsFire: true,     // ぎらが使える
+  };
+
+  // 経験値テーブル(累計)
+  const EXP_TABLE = [0, 7, 23, 47, 110, 220, 450, 800, 1300, 2000, 3000];
+  const LV_STATS = [
+    null,
+    { maxhp: 15, maxmp: 5,  atk: 5,  def: 4 },
+    { maxhp: 22, maxmp: 8,  atk: 9,  def: 6 },
+    { maxhp: 30, maxmp: 12, atk: 12, def: 9 },
+    { maxhp: 40, maxmp: 18, atk: 16, def: 12 },
+    { maxhp: 52, maxmp: 26, atk: 21, def: 16 },
+    { maxhp: 66, maxmp: 34, atk: 27, def: 20 },
+    { maxhp: 82, maxmp: 44, atk: 33, def: 25 },
+    { maxhp: 100,maxmp: 56, atk: 40, def: 30 },
+    { maxhp: 122,maxmp: 70, atk: 48, def: 36 },
+    { maxhp: 150,maxmp: 88, atk: 58, def: 44 },
+  ];
+
+  // ====== モンスター図鑑 ======
+  const MONSTERS = [
+    { name: "スライム",   hp: 8,  atk: 5,  def: 3,  exp: 3,  gold: 4,  color: "#39f" },
+    { name: "スライムベス",hp: 12, atk: 7,  def: 4,  exp: 5,  gold: 6,  color: "#e55" },
+    { name: "おおがらす",  hp: 16, atk: 10, def: 5,  exp: 8,  gold: 10, color: "#a6f" },
+    { name: "ドラキー",    hp: 14, atk: 9,  def: 6,  exp: 7,  gold: 8,  color: "#999" },
+    { name: "メイジドラキー",hp: 20,atk: 13, def: 8,  exp: 14, gold: 18, color: "#6cf" },
+    { name: "がいこつ",    hp: 28, atk: 17, def: 10, exp: 22, gold: 30, color: "#eee" },
+  ];
+  const BOSS = { name: "りゅうおう", hp: 130, atk: 30, def: 18, exp: 0, gold: 0, color: "#3c3", boss: true };
+
+  // ====== 状態管理 ======
+  const STATE = { FIELD: "field", BATTLE: "battle", MSG: "msg", MENU: "menu", DEAD: "dead", WIN: "win" };
+  let state = STATE.FIELD;
+  let stepsSinceBattle = 0;
+  let bossDefeated = false;
+
+  // ====== 描画 ======
+  const msgText = document.getElementById("msg-text");
+  const cmdBox = document.getElementById("commands");
+
+  function setMessage(t) { msgText.textContent = t; }
+
+  function updateStatus() {
+    document.getElementById("st-name").textContent = player.name;
+    document.getElementById("st-lv").textContent = player.lv;
+    document.getElementById("st-hp").textContent = player.hp + "/" + player.maxhp;
+    document.getElementById("st-mp").textContent = player.mp + "/" + player.maxmp;
+    document.getElementById("st-g").textContent = player.gold;
+    document.getElementById("st-e").textContent = player.exp;
+  }
+
+  const TILE_COLOR = { 0: "#3a8f3a", 1: "#2f6f2f", 2: "#7a5a3a", 3: "#2a5acc", 4: "#caa", 5: "#dcb" };
+
+  function drawField() {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // カメラ(プレイヤー中央)
+    let camX = player.x - Math.floor(VW / 2);
+    let camY = player.y - Math.floor(VH / 2);
+    camX = Math.max(0, Math.min(camX, MAP_W - VW));
+    camY = Math.max(0, Math.min(camY, MAP_H - VH));
+    for (let sy = 0; sy < VH; sy++) {
+      for (let sx = 0; sx < VW; sx++) {
+        const mx = camX + sx, my = camY + sy;
+        const t = tileAt(mx, my);
+        const px = sx * TILE, py = sy * TILE;
+        ctx.fillStyle = TILE_COLOR[t] || "#000";
+        ctx.fillRect(px, py, TILE, TILE);
+        if (t === 0) { // 草原の点々
+          ctx.fillStyle = "#2f7f2f";
+          ctx.fillRect(px + 6, py + 8, 3, 3);
+          ctx.fillRect(px + 20, py + 18, 3, 3);
+        } else if (t === 1) { // 木
+          ctx.fillStyle = "#1c4d1c";
+          ctx.fillRect(px + 8, py + 6, 16, 14);
+          ctx.fillStyle = "#5a3a1a";
+          ctx.fillRect(px + 14, py + 20, 4, 6);
+        } else if (t === 2) { // 山
+          ctx.fillStyle = "#5a4028";
+          ctx.beginPath();
+          ctx.moveTo(px + 4, py + 28); ctx.lineTo(px + 16, py + 6); ctx.lineTo(px + 28, py + 28);
+          ctx.closePath(); ctx.fill();
+          ctx.fillStyle = "#eee";
+          ctx.beginPath();
+          ctx.moveTo(px + 12, py + 13); ctx.lineTo(px + 16, py + 6); ctx.lineTo(px + 20, py + 13);
+          ctx.closePath(); ctx.fill();
+        } else if (t === 3) { // 水
+          ctx.fillStyle = "#4a7aff";
+          ctx.fillRect(px + 4, py + 12, 10, 2);
+          ctx.fillRect(px + 18, py + 22, 10, 2);
+        } else if (t === 4) { // 城
+          drawCastle(px, py);
+        } else if (t === 5) { // 町
+          drawTown(px, py);
+        }
+      }
+    }
+    // プレイヤー描画
+    const psx = (player.x - camX) * TILE, psy = (player.y - camY) * TILE;
+    drawHero(psx, psy);
+  }
+
+  function drawCastle(px, py) {
+    ctx.fillStyle = "#bbb";
+    ctx.fillRect(px + 4, py + 10, 24, 18);
+    ctx.fillStyle = "#888";
+    for (let i = 0; i < 4; i++) ctx.fillRect(px + 4 + i * 7, py + 6, 4, 6);
+    ctx.fillStyle = "#332";
+    ctx.fillRect(px + 13, py + 18, 6, 10);
+  }
+  function drawTown(px, py) {
+    ctx.fillStyle = "#c93";
+    ctx.fillRect(px + 6, py + 14, 20, 14);
+    ctx.fillStyle = "#a52";
+    ctx.beginPath();
+    ctx.moveTo(px + 4, py + 14); ctx.lineTo(px + 16, py + 6); ctx.lineTo(px + 28, py + 14);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#420";
+    ctx.fillRect(px + 13, py + 20, 6, 8);
+  }
+  function drawHero(px, py) {
+    // 体
+    ctx.fillStyle = "#d33";
+    ctx.fillRect(px + 8, py + 14, 16, 14);
+    // 顔
+    ctx.fillStyle = "#fc9";
+    ctx.fillRect(px + 10, py + 6, 12, 9);
+    // かぶと
+    ctx.fillStyle = "#ccc";
+    ctx.fillRect(px + 9, py + 4, 14, 4);
+    // 目(向きで位置変更)
+    ctx.fillStyle = "#000";
+    let ex = px + 12;
+    if (player.dir === "left") ex = px + 10;
+    else if (player.dir === "right") ex = px + 16;
+    ctx.fillRect(ex, py + 10, 2, 2);
+    ctx.fillRect(ex + 6, py + 10, 2, 2);
+  }
+
+  // 戦闘背景＋敵
+  function drawBattle(enemy, flash) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // 地面
+    ctx.fillStyle = "#1d4d1d";
+    ctx.fillRect(0, 250, canvas.width, 134);
+    ctx.fillStyle = "#2a6a2a";
+    ctx.fillRect(0, 250, canvas.width, 6);
+    // 敵
+    if (enemy.hp > 0 || flash) {
+      const cx = canvas.width / 2, cy = 170;
+      const big = enemy.boss ? 1.8 : 1;
+      ctx.save();
+      if (flash) { ctx.globalAlpha = 0.5; }
+      // 影
+      ctx.fillStyle = "rgba(0,0,0,0.4)";
+      ctx.beginPath();
+      ctx.ellipse(cx, 250, 50 * big, 12 * big, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // 本体(まるっとスライム風 / ボスは竜)
+      ctx.fillStyle = enemy.color;
+      if (enemy.boss) {
+        // 竜王っぽいシルエット
+        ctx.beginPath();
+        ctx.moveTo(cx - 60, 240);
+        ctx.quadraticCurveTo(cx, 40, cx + 60, 240);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#000";
+        ctx.fillRect(cx - 22, 130, 8, 12);
+        ctx.fillRect(cx + 14, 130, 8, 12);
+        ctx.fillStyle = "#f33";
+        ctx.fillRect(cx - 20, 132, 4, 6);
+        ctx.fillRect(cx + 16, 132, 4, 6);
+      } else {
+        // スライム型
+        ctx.beginPath();
+        ctx.arc(cx, 200, 46 * big, Math.PI, 0);
+        ctx.quadraticCurveTo(cx + 46 * big, 245, cx, 245);
+        ctx.quadraticCurveTo(cx - 46 * big, 245, cx - 46 * big, 200);
+        ctx.fill();
+        ctx.fillStyle = "#000";
+        ctx.fillRect(cx - 18, 180, 6, 10);
+        ctx.fillRect(cx + 12, 180, 6, 10);
+        ctx.beginPath();
+        ctx.arc(cx, 215, 10, 0, Math.PI);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    // 敵名わく
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(8, 8, 200, 30);
+    ctx.fillStyle = "#fff";
+    ctx.font = "16px 'Courier New', monospace";
+    ctx.fillText(enemy.name + "  HP:" + Math.max(0, enemy.hp), 18, 28);
+  }
+
+  // ====== コマンド選択UI ======
+  let cmdList = [];
+  let cmdIndex = 0;
+  let cmdCallback = null;
+  function showCommands(items, cb) {
+    cmdList = items; cmdIndex = 0; cmdCallback = cb;
+    renderCommands();
+    cmdBox.style.display = "grid";
+  }
+  function hideCommands() { cmdBox.style.display = "none"; cmdCallback = null; }
+  function renderCommands() {
+    cmdBox.innerHTML = "";
+    cmdList.forEach((it, i) => {
+      const d = document.createElement("div");
+      d.className = "cmd" + (i === cmdIndex ? " sel" : "");
+      d.textContent = it;
+      cmdBox.appendChild(d);
+    });
+  }
+
+  // ====== バトル ======
+  let battle = null;
+  function startBattle(isBoss) {
+    const def = isBoss ? Object.assign({}, BOSS) : Object.assign({}, MONSTERS[Math.floor(Math.random() * MONSTERS.length)]);
+    battle = { enemy: def, isBoss: isBoss };
+    state = STATE.BATTLE;
+    drawBattle(def, false);
+    setMessage(def.name + " が あらわれた！");
+    setTimeout(battleMenu, 700);
+  }
+
+  function battleMenu() {
+    state = STATE.BATTLE;
+    drawBattle(battle.enemy, false);
+    setMessage("コマンド？");
+    showCommands(["たたかう", "じゅもん", "どうぐ", "にげる"], onBattleCommand);
+  }
+
+  function onBattleCommand(choice) {
+    hideCommands();
+    if (choice === "たたかう") {
+      playerAttack();
+    } else if (choice === "じゅもん") {
+      if (!player.knowsFire) { flashMsg("じゅもんを おぼえていない！", battleMenu); return; }
+      if (player.mp < 3) { flashMsg("MPが たりない！", battleMenu); return; }
+      player.mp -= 3; updateStatus();
+      const dmg = 10 + Math.floor(Math.random() * 8) + Math.floor(player.lv * 1.5);
+      battle.enemy.hp -= dmg;
+      drawBattle(battle.enemy, true);
+      flashMsg("ゆうしゃは ぎらを となえた！\n" + battle.enemy.name + "に " + dmg + " のダメージ！", afterPlayerTurn);
+    } else if (choice === "どうぐ") {
+      useHerbInBattle();
+    } else if (choice === "にげる") {
+      tryFlee();
+    }
+  }
+
+  function playerAttack() {
+    const base = player.atk - battle.enemy.def / 2;
+    let dmg = Math.max(1, Math.round(base + (Math.random() * base * 0.6 - base * 0.3)));
+    const crit = Math.random() < 0.08;
+    if (crit) dmg = Math.round(dmg * 1.8);
+    battle.enemy.hp -= dmg;
+    drawBattle(battle.enemy, true);
+    setMessage("ゆうしゃの こうげき！\n" + (crit ? "かいしんの いちげき！\n" : "") +
+      battle.enemy.name + "に " + dmg + " のダメージ！");
+    setTimeout(afterPlayerTurn, 800);
+  }
+
+  function useHerbInBattle() {
+    if (player.herbs <= 0) { flashMsg("やくそうが ない！", battleMenu); return; }
+    player.herbs--;
+    const heal = 25 + Math.floor(Math.random() * 10);
+    player.hp = Math.min(player.maxhp, player.hp + heal);
+    updateStatus();
+    flashMsg("やくそうを つかった！\nHPが " + heal + " かいふくした！\n(のこり " + player.herbs + "こ)", afterPlayerTurn);
+  }
+
+  function tryFlee() {
+    if (battle.isBoss) { flashMsg("りゅうおう が にがさない！", afterPlayerTurn); return; }
+    if (Math.random() < 0.6) {
+      flashMsg("ゆうしゃは にげだした！", () => { battle = null; returnToField(); });
+    } else {
+      flashMsg("しかし まわりこまれてしまった！", afterPlayerTurn);
+    }
+  }
+
+  function afterPlayerTurn() {
+    if (battle.enemy.hp <= 0) { winBattle(); return; }
+    enemyTurn();
+  }
+
+  function enemyTurn() {
+    const e = battle.enemy;
+    // ボスはたまに痛恨/炎
+    let dmg, msg;
+    if (e.boss && Math.random() < 0.35) {
+      dmg = Math.max(1, Math.round(e.atk * 1.3 - player.def / 2));
+      msg = e.name + "は ほのおを はいた！";
+    } else {
+      const base = e.atk - player.def / 2;
+      dmg = Math.max(1, Math.round(base + (Math.random() * base * 0.6 - base * 0.3)));
+      msg = e.name + "の こうげき！";
+    }
+    player.hp -= dmg;
+    if (player.hp < 0) player.hp = 0;
+    updateStatus();
+    drawBattle(e, false);
+    setMessage(msg + "\nゆうしゃは " + dmg + " のダメージを うけた！");
+    setTimeout(() => {
+      if (player.hp <= 0) { gameOver(); }
+      else { battleMenu(); }
+    }, 850);
+  }
+
+  function winBattle() {
+    const e = battle.enemy;
+    drawBattle(e, false);
+    if (battle.isBoss) {
+      bossDefeated = true;
+      setMessage("りゅうおうを たおした！");
+      setTimeout(gameWin, 1200);
+      return;
+    }
+    player.exp += e.exp;
+    player.gold += e.gold;
+    updateStatus();
+    setMessage(e.name + "を たおした！\nけいけんち " + e.exp + " かくとく！\n" + e.gold + " ゴールド てにいれた！");
+    setTimeout(() => { checkLevelUp(returnToFieldAfterWin); }, 1100);
+  }
+
+  function checkLevelUp(done) {
+    let leveled = false;
+    while (player.lv < LV_STATS.length - 1 && player.exp >= EXP_TABLE[player.lv]) {
+      player.lv++;
+      const s = LV_STATS[player.lv];
+      player.maxhp = s.maxhp; player.maxmp = s.maxmp;
+      player.atk = s.atk; player.def = s.def;
+      player.hp = player.maxhp; player.mp = player.maxmp;
+      leveled = true;
+    }
+    updateStatus();
+    if (leveled) {
+      setMessage("レベルが あがった！\nゆうしゃは レベル " + player.lv + " に なった！\nHP・MPが かいふくした！");
+      setTimeout(done, 1300);
+    } else {
+      done();
+    }
+  }
+
+  function returnToFieldAfterWin() { battle = null; returnToField(); }
+
+  // メッセージを少し見せてから次へ
+  function flashMsg(t, done) {
+    setMessage(t);
+    setTimeout(done, 850);
+  }
+
+  function returnToField() {
+    state = STATE.FIELD;
+    stepsSinceBattle = 0;
+    hideCommands();
+    setMessage("");
+    drawField();
+  }
+
+  // ====== ゲーム終了 ======
+  function gameOver() {
+    state = STATE.DEAD;
+    hideCommands();
+    ctx.fillStyle = "rgba(0,0,0,0.8)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#f44";
+    ctx.font = "28px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("ゆうしゃは しんでしまった！", canvas.width / 2, 170);
+    ctx.fillStyle = "#fff";
+    ctx.font = "16px 'Courier New', monospace";
+    ctx.fillText("Enter で さいしょから", canvas.width / 2, 220);
+    ctx.textAlign = "left";
+    setMessage("おお ゆうしゃよ しんでしまうとは なさけない…");
+  }
+
+  function gameWin() {
+    state = STATE.WIN;
+    hideCommands();
+    ctx.fillStyle = "rgba(0,0,20,0.85)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#ff5";
+    ctx.font = "26px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("りゅうおうを たおした！", canvas.width / 2, 150);
+    ctx.fillStyle = "#fff";
+    ctx.font = "16px 'Courier New', monospace";
+    ctx.fillText("せかいに へいわが もどった。", canvas.width / 2, 195);
+    ctx.fillText("- 完 -", canvas.width / 2, 235);
+    ctx.fillText("Enter で もういちど", canvas.width / 2, 275);
+    ctx.textAlign = "left";
+    setMessage("おめでとう！ あなたは せかいを すくった！");
+  }
+
+  function resetGame() {
+    Object.assign(player, {
+      x: 2, y: 1, dir: "down", name: "ゆうしゃ",
+      lv: 1, exp: 0, gold: 0,
+      hp: 15, maxhp: 15, mp: 5, maxmp: 5,
+      atk: 5, def: 4, herbs: 3, knowsFire: true,
+    });
+    bossDefeated = false;
+    battle = null;
+    returnToField();
+    updateStatus();
+    setMessage("たびに でよう。 やまの むこうの しろに\nまおう りゅうおうが いる。");
+  }
+
+  // ====== フィールド移動 ======
+  function movePlayer(dx, dy, dir) {
+    player.dir = dir;
+    const nx = player.x + dx, ny = player.y + dy;
+    const t = tileAt(nx, ny);
+    if (BLOCKED[t]) { drawField(); return; }
+    player.x = nx; player.y = ny;
+    drawField();
+
+    if (t === 4) { // 城 = ボス戦
+      if (bossDefeated) { setMessage("しろは しずかだ。"); return; }
+      setMessage("しろに はいると…\nりゅうおうが まちかまえていた！");
+      setTimeout(() => startBattle(true), 900);
+      return;
+    }
+    if (t === 5) { // 町 = 全回復＆やくそう補充
+      player.hp = player.maxhp; player.mp = player.maxmp;
+      player.herbs = Math.min(player.herbs + 1, 9);
+      updateStatus();
+      setMessage("まちで ひとやすみ。\nHP・MPが ぜんかいふく！\nやくそうを 1つ もらった。");
+      return;
+    }
+
+    // ランダムエンカウント(草原/森のみ)
+    if (t === 0 || t === 1) {
+      stepsSinceBattle++;
+      const rate = (t === 1) ? 0.16 : 0.10; // 森は出やすい
+      if (stepsSinceBattle >= 2 && Math.random() < rate) {
+        startBattle(false);
+      } else {
+        setMessage("");
+      }
+    } else {
+      setMessage("");
+    }
+  }
+
+  // ====== 入力 ======
+  function handleKey(key) {
+    if (state === STATE.DEAD || state === STATE.WIN) {
+      if (key === "Enter" || key === "z" || key === "Z") resetGame();
+      return;
+    }
+    if (state === STATE.MENU || (state === STATE.BATTLE && cmdCallback)) {
+      // コマンド選択
+      if (!cmdCallback) return;
+      if (key === "ArrowUp") { cmdIndex = (cmdIndex - 2 + cmdList.length) % cmdList.length; renderCommands(); }
+      else if (key === "ArrowDown") { cmdIndex = (cmdIndex + 2) % cmdList.length; renderCommands(); }
+      else if (key === "ArrowLeft") { cmdIndex = (cmdIndex - 1 + cmdList.length) % cmdList.length; renderCommands(); }
+      else if (key === "ArrowRight") { cmdIndex = (cmdIndex + 1) % cmdList.length; renderCommands(); }
+      else if (key === "Enter" || key === "z" || key === "Z") {
+        const cb = cmdCallback;
+        cb(cmdList[cmdIndex]);
+      }
+      return;
+    }
+    if (state === STATE.FIELD) {
+      if (key === "ArrowUp") movePlayer(0, -1, "up");
+      else if (key === "ArrowDown") movePlayer(0, 1, "down");
+      else if (key === "ArrowLeft") movePlayer(-1, 0, "left");
+      else if (key === "ArrowRight") movePlayer(1, 0, "right");
+      else if (key === "Enter" || key === "z" || key === "Z") openFieldMenu();
+    }
+  }
+
+  function openFieldMenu() {
+    state = STATE.MENU;
+    setMessage("どうする？");
+    showCommands(["つよさ", "どうぐ", "とじる", "とじる"], (c) => {
+      hideCommands();
+      if (c === "つよさ") {
+        setMessage("Lv" + player.lv + "  HP" + player.hp + "/" + player.maxhp +
+          "  MP" + player.mp + "/" + player.maxmp +
+          "\nちから" + player.atk + " みのまもり" + player.def +
+          "\nやくそう " + player.herbs + "こ  " + player.gold + "G");
+      } else if (c === "どうぐ") {
+        if (player.herbs > 0 && player.hp < player.maxhp) {
+          player.herbs--;
+          const heal = 25 + Math.floor(Math.random() * 10);
+          player.hp = Math.min(player.maxhp, player.hp + heal);
+          updateStatus();
+          setMessage("やくそうを つかった。\nHPが " + heal + " かいふく！(のこり " + player.herbs + "こ)");
+        } else {
+          setMessage("いまは つかわなくて よさそうだ。");
+        }
+      } else {
+        setMessage("");
+      }
+      state = STATE.FIELD;
+    });
+  }
+
+  document.addEventListener("keydown", (e) => {
+    const keys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"];
+    if (keys.includes(e.key) || e.key === "z" || e.key === "Z") {
+      e.preventDefault();
+      handleKey(e.key);
+    }
+  });
+
+  // タッチ操作
+  document.querySelectorAll("#touch button").forEach((b) => {
+    b.addEventListener("click", () => handleKey(b.dataset.k));
+  });
+
+  // ====== 開始 ======
+  resetGame();
+})();
+</script>
+</body>
+</html>
