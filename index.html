@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>ミニクエスト 〜まおうをたおせ！〜</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #181820;
+    color: #fff;
+    font-family: 'DotGothic16', 'MS Gothic', monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  h1 { font-size: 18px; margin: 4px 0 8px; letter-spacing: 2px; }
+
+  #scaler { transform-origin: top center; }
+  #game {
+    position: relative;
+    width: 640px;
+    height: 448px;
+  }
+  canvas {
+    display: block;
+    width: 640px;
+    height: 448px;
+    image-rendering: pixelated;
+    background: #000;
+  }
+  #game.shake { animation: shake .3s; }
+  @keyframes shake {
+    0%,100% { transform: translate(0,0); }
+    25% { transform: translate(-6px,2px); }
+    50% { transform: translate(5px,-3px); }
+    75% { transform: translate(-4px,2px); }
+  }
+
+  /* ドラクエ風ウィンドウ */
+  .win {
+    position: absolute;
+    background: rgba(0,0,16,.92);
+    border: 3px solid #fff;
+    border-radius: 8px;
+    box-shadow: 0 0 0 3px #000;
+    padding: 8px 12px;
+    font-size: 18px;
+    line-height: 1.5;
+    z-index: 10;
+  }
+  .hidden { display: none !important; }
+
+  #statusWin { top: 10px; left: 10px; min-width: 150px; }
+  #statusWin .sname { text-align: center; border-bottom: 2px solid #fff; margin-bottom: 4px; padding-bottom: 2px; }
+  #statusWin .srow { display: flex; justify-content: space-between; gap: 12px; }
+
+  #enemyWin { top: 10px; right: 10px; min-width: 130px; text-align: center; }
+
+  #menuWin { left: 10px; bottom: 10px; min-width: 230px; z-index: 20; }
+  #menuWin .mtitle { text-align: center; border-bottom: 2px solid #fff; margin-bottom: 4px; padding-bottom: 2px; }
+  #menuWin .mopt { white-space: pre; cursor: pointer; }
+  #menuWin .mopt.dis { color: #777; }
+
+  #msgWin {
+    left: 10px; right: 10px; bottom: 10px;
+    min-height: 96px;
+    z-index: 30;
+    cursor: pointer;
+  }
+  #msgArrow {
+    position: absolute; right: 14px; bottom: 4px;
+    animation: blink 0.8s steps(2) infinite;
+  }
+  @keyframes blink { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+  .overlay {
+    position: absolute; inset: 0;
+    background: rgba(0,0,8,.88);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 18px;
+    z-index: 50;
+    text-align: center;
+  }
+  .overlay .ttl { font-size: 44px; letter-spacing: 6px; color: #ffd040; text-shadow: 3px 3px 0 #803000; }
+  .overlay .sub { font-size: 20px; }
+  .overlay .hint { font-size: 14px; color: #aaa; line-height: 1.8; }
+  .overlay label { font-size: 18px; }
+  .overlay input {
+    font-family: inherit; font-size: 18px;
+    background: #000; color: #fff;
+    border: 2px solid #fff; border-radius: 4px;
+    padding: 4px 8px; width: 7em; text-align: center;
+  }
+  .overlay button {
+    font-family: inherit; font-size: 20px;
+    background: #000; color: #fff;
+    border: 3px solid #fff; border-radius: 8px;
+    padding: 8px 24px; cursor: pointer;
+  }
+  .overlay button:hover { background: #303060; }
+
+  /* タッチ操作パッド */
+  #pad {
+    display: flex; align-items: center; justify-content: space-between;
+    width: 640px; max-width: 100%;
+    margin-top: 14px;
+  }
+  #dpad {
+    display: grid;
+    grid-template-areas: ". u ." "l . r" ". d .";
+    gap: 4px;
+  }
+  .pbtn {
+    font-family: inherit; font-size: 20px;
+    width: 56px; height: 56px;
+    background: #303040; color: #fff;
+    border: 2px solid #888; border-radius: 10px;
+    touch-action: manipulation;
+    cursor: pointer;
+  }
+  .pbtn:active { background: #5060a0; }
+  .pbtn.u { grid-area: u; } .pbtn.d { grid-area: d; }
+  .pbtn.l { grid-area: l; } .pbtn.r { grid-area: r; }
+  #ab { display: flex; gap: 16px; }
+  .pbtn.ab { width: 64px; height: 64px; border-radius: 50%; font-size: 22px; }
+</style>
+</head>
+<body>
+<h1>ミニクエスト 〜まおうをたおせ！〜</h1>
+<div id="scaler">
+  <div id="game">
+    <canvas id="screen" width="640" height="448"></canvas>
+    <div id="statusWin" class="win hidden"></div>
+    <div id="enemyWin" class="win hidden"></div>
+    <div id="menuWin" class="win hidden"></div>
+    <div id="msgWin" class="win hidden"><div id="msgText"></div><div id="msgArrow">▼</div></div>
+    <div id="titleOv" class="overlay">
+      <div class="ttl">ミニクエスト</div>
+      <div class="sub">〜 まおうを たおせ！ 〜</div>
+      <label>ゆうしゃの なまえ<br><input id="nameInput" maxlength="6" value="ゆうしゃ"></label>
+      <button id="startBtn">ぼうけんに でる</button>
+      <div class="hint">
+        移動: 矢印キー / WASD ／ 決定: Enter / Z ／ メニュー・キャンセル: X<br>
+        タッチの場合は した の ボタンで そうさ（A=決定 B=メニュー）
+      </div>
+    </div>
+    <div id="endOv" class="overlay hidden">
+      <div class="ttl">THE END</div>
+      <div class="sub" id="endText"></div>
+      <button id="restartBtn">もういちど あそぶ</button>
+    </div>
+  </div>
+</div>
+<div id="pad">
+  <div id="dpad">
+    <button class="pbtn u" data-cmd="up">▲</button>
+    <button class="pbtn l" data-cmd="left">◀</button>
+    <button class="pbtn r" data-cmd="right">▶</button>
+    <button class="pbtn d" data-cmd="down">▼</button>
+  </div>
+  <div id="ab">
+    <button class="pbtn ab" data-cmd="cancel">B</button>
+    <button class="pbtn ab" data-cmd="ok">A</button>
+  </div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
