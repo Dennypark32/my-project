@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>文書返信カウンター（テキストプロファイリング）</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --ink: #1e2530;
+    --sub: #5b6675;
+    --line: #dde3ea;
+    --accent: #2563eb;
+    --accent-soft: #e8efFC;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #10141a;
+      --card: #1a2029;
+      --ink: #e7ecf3;
+      --sub: #94a0af;
+      --line: #2a323e;
+      --accent: #5b8def;
+      --accent-soft: #1f2c44;
+    }
+  }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--ink);
+    font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic", system-ui, sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .lead { color: var(--sub); font-size: 13px; margin: 0 0 20px; }
+
+  .grid { display: grid; grid-template-columns: 1fr 320px; gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .card h2 {
+    font-size: 14px; margin: 0 0 10px;
+    color: var(--sub); font-weight: 600;
+    letter-spacing: 0.05em;
+  }
+  textarea {
+    width: 100%; min-height: 320px;
+    resize: vertical;
+    background: transparent; color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px; font-size: 15px; line-height: 1.8;
+    font-family: inherit;
+  }
+  textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .toolbar { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button {
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid transparent; border-radius: 8px;
+    padding: 7px 14px; font-size: 13px; font-family: inherit;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; }
+
+  .big-counter {
+    display: flex; align-items: baseline; gap: 8px;
+    margin-bottom: 12px;
+  }
+  .big-counter .num { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .big-counter .unit { color: var(--sub); font-size: 14px; }
+
+  table.stats { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.stats td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+  table.stats tr:last-child td { border-bottom: none; }
+  table.stats td.v { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+  .bar-row { margin: 8px 0; font-size: 12px; }
+  .bar-row .label { display: flex; justify-content: space-between; color: var(--sub); margin-bottom: 2px; }
+  .bar-track { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--accent); border-radius: 4px; width: 0%; transition: width 0.2s; }
+
+  .limit-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; }
+  .limit-row input {
+    width: 90px; padding: 5px 8px; font-size: 13px; font-family: inherit;
+    background: transparent; color: var(--ink);
+    border: 1px solid var(--line); border-radius: 6px;
+  }
+  #limit-status { font-weight: 600; }
+  #limit-status.over { color: #dc2626; }
+  #limit-status.ok { color: #16a34a; }
+
+  .freq-list { font-size: 13px; margin: 0; padding: 0; list-style: none; }
+  .freq-list li {
+    display: flex; justify-content: space-between;
+    padding: 4px 0; border-bottom: 1px solid var(--line);
+  }
+  .freq-list li:last-child { border-bottom: none; }
+  .freq-list .w { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70%; }
+  .freq-list .c { color: var(--sub); font-variant-numeric: tabular-nums; }
+  .empty { color: var(--sub); font-size: 13px; }
+
+  footer { margin-top: 24px; color: var(--sub); font-size: 12px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>文書返信カウンター</h1>
+  <p class="lead">返信文・メール・文書を貼り付けると、文字数のカウントとテキストのプロファイリング（構成分析）をリアルタイムで行います。データはブラウザ内でのみ処理されます。</p>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h2>本文</h2>
+        <textarea id="input" placeholder="ここに返信文を入力・貼り付けしてください…" autofocus></textarea>
+        <div class="toolbar">
+          <button class="primary" id="btn-copy">本文をコピー</button>
+          <button id="btn-clear">クリア</button>
+        </div>
+        <div class="limit-row">
+          <label for="limit">目標文字数:</label>
+          <input type="number" id="limit" min="1" placeholder="例: 400">
+          <span id="limit-status"></span>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <h2>文字種プロファイル</h2>
+        <div id="profile-bars">
+          <div class="bar-row" data-kind="hiragana"><div class="label"><span>ひらがな</span><span class="pct">0%</span></div><div class="bar-track"><div class="bar-fill"></div></div></div>
+          <div class="bar-row" data-kind="katakana"><div class="label"><span>カタカナ</span><span class="pct">0%</span></div><div class="bar-track"><div class="bar-fill"></div></div></div>
+          <div class="bar-row" data-kind="kanji"><div class="label"><span>漢字</span><span class="pct">0%</span></div><div class="bar-track"><div class="bar-fill"></div></div></div>
+          <div class="bar-row" data-kind="alnum"><div class="label"><span>英数字</span><span class="pct">0%</span></div><div class="bar-track"><div class="bar-fill"></div></div></div>
+          <div class="bar-row" data-kind="symbol"><div class="label"><span>記号・句読点</span><span class="pct">0%</span></div><div class="bar-track"><div class="bar-fill"></div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>文字数</h2>
+        <div class="big-counter"><span class="num" id="count-main">0</span><span class="unit">文字（空白・改行を除く）</span></div>
+        <table class="stats">
+          <tr><td>全文字数（空白込み）</td><td class="v" id="count-all">0</td></tr>
+          <tr><td>空白を除く</td><td class="v" id="count-nospace">0</td></tr>
+          <tr><td>行数</td><td class="v" id="count-lines">0</td></tr>
+          <tr><td>段落数</td><td class="v" id="count-paras">0</td></tr>
+          <tr><td>文の数（。！？区切り）</td><td class="v" id="count-sents">0</td></tr>
+          <tr><td>平均文長</td><td class="v" id="avg-sent">0</td></tr>
+          <tr><td>原稿用紙（400字換算）</td><td class="v" id="count-pages">0枚</td></tr>
+          <tr><td>読了時間の目安</td><td class="v" id="read-time">0分</td></tr>
+        </table>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <h2>頻出語（上位10）</h2>
+        <ul class="freq-list" id="freq"></ul>
+        <p class="empty" id="freq-empty">本文を入力すると表示されます。</p>
+      </div>
+    </div>
+  </div>
+
+  <footer>すべての処理はこのページ内（JavaScript）で完結し、入力内容が外部に送信されることはありません。</footer>
+</div>
+
+<script>
+"use strict";
+(function () {
+  const input = document.getElementById("input");
+  const limitInput = document.getElementById("limit");
+  const limitStatus = document.getElementById("limit-status");
+
+  const RE = {
+    hiragana: /[ぁ-ゟー]/u,
+    katakana: /[゠-ヿㇰ-ㇿ]/u,
+    kanji: /[㐀-䶿一-鿿豈-﫿]/u,
+    alnum: /[0-9A-Za-z０-９Ａ-Ｚａ-ｚ]/u,
+    space: /\s/u,
+  };
+
+  // 読了時間: 日本語はおよそ600文字/分
+  const CHARS_PER_MINUTE = 600;
+
+  function analyze() {
+    const text = input.value;
+    const chars = Array.from(text);
+
+    const all = chars.length;
+    let noSpace = 0;
+    const kinds = { hiragana: 0, katakana: 0, kanji: 0, alnum: 0, symbol: 0 };
+
+    for (const ch of chars) {
+      if (RE.space.test(ch)) continue;
+      noSpace++;
+      if (RE.hiragana.test(ch)) kinds.hiragana++;
+      else if (RE.katakana.test(ch)) kinds.katakana++;
+      else if (RE.kanji.test(ch)) kinds.kanji++;
+      else if (RE.alnum.test(ch)) kinds.alnum++;
+      else kinds.symbol++;
+    }
+
+    const lines = text === "" ? 0 : text.split("\n").length;
+    const paras = text.trim() === "" ? 0 : text.split(/\n{2,}/).filter(p => p.trim() !== "").length;
+    const sents = text.split(/[。．！？!?]+/).map(s => s.trim()).filter(s => s !== "").length;
+    const avgSent = sents > 0 ? Math.round(noSpace / sents) : 0;
+    const pages = noSpace > 0 ? Math.ceil(noSpace / 400) : 0;
+    const minutes = noSpace / CHARS_PER_MINUTE;
+    const readTime = noSpace === 0 ? "0分"
+      : minutes < 1 ? "1分未満"
+      : Math.round(minutes) + "分";
+
+    setText("count-main", noSpace.toLocaleString());
+    setText("count-all", all.toLocaleString());
+    setText("count-nospace", noSpace.toLocaleString());
+    setText("count-lines", lines.toLocaleString());
+    setText("count-paras", paras.toLocaleString());
+    setText("count-sents", sents.toLocaleString());
+    setText("avg-sent", avgSent + "文字");
+    setText("count-pages", pages + "枚");
+    setText("read-time", readTime);
+
+    // 文字種バー
+    document.querySelectorAll("#profile-bars .bar-row").forEach(row => {
+      const kind = row.dataset.kind;
+      const pct = noSpace > 0 ? Math.round(kinds[kind] / noSpace * 100) : 0;
+      row.querySelector(".pct").textContent = pct + "%（" + kinds[kind].toLocaleString() + "）";
+      row.querySelector(".bar-fill").style.width = pct + "%";
+    });
+
+    updateLimit(noSpace);
+    updateFrequency(text);
+  }
+
+  function updateLimit(count) {
+    const limit = parseInt(limitInput.value, 10);
+    if (!limit || limit <= 0) { limitStatus.textContent = ""; limitStatus.className = ""; return; }
+    const diff = limit - count;
+    if (diff >= 0) {
+      limitStatus.textContent = "あと " + diff.toLocaleString() + " 文字";
+      limitStatus.className = "ok";
+    } else {
+      limitStatus.textContent = Math.abs(diff).toLocaleString() + " 文字オーバー";
+      limitStatus.className = "over";
+    }
+  }
+
+  // 頻出語: 漢字・カタカナ・英単語のかたまりを語として集計（助詞などのノイズを避ける簡易方式）
+  function updateFrequency(text) {
+    const list = document.getElementById("freq");
+    const empty = document.getElementById("freq-empty");
+    const words = text.match(/[㐀-䶿一-鿿豈-﫿]{2,}|[゠-ヿㇰ-ㇿー]{2,}|[A-Za-z][A-Za-z0-9]{1,}/gu) || [];
+    const freq = new Map();
+    for (const w of words) freq.set(w, (freq.get(w) || 0) + 1);
+    const top = [...freq.entries()]
+      .filter(([, c]) => c >= 2)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ja"))
+      .slice(0, 10);
+
+    list.innerHTML = "";
+    if (top.length === 0) {
+      empty.style.display = "";
+      empty.textContent = words.length === 0
+        ? "本文を入力すると表示されます。"
+        : "2回以上出現する語はまだありません。";
+      return;
+    }
+    empty.style.display = "none";
+    for (const [w, c] of top) {
+      const li = document.createElement("li");
+      const wspan = document.createElement("span");
+      wspan.className = "w"; wspan.textContent = w;
+      const cspan = document.createElement("span");
+      cspan.className = "c"; cspan.textContent = c + "回";
+      li.append(wspan, cspan);
+      list.appendChild(li);
+    }
+  }
+
+  function setText(id, v) { document.getElementById(id).textContent = v; }
+
+  document.getElementById("btn-clear").addEventListener("click", () => {
+    input.value = "";
+    analyze();
+    input.focus();
+  });
+
+  document.getElementById("btn-copy").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    try {
+      await navigator.clipboard.writeText(input.value);
+      const orig = btn.textContent;
+      btn.textContent = "コピーしました";
+      setTimeout(() => { btn.textContent = orig; }, 1200);
+    } catch {
+      input.select();
+      document.execCommand("copy");
+    }
+  });
+
+  input.addEventListener("input", analyze);
+  limitInput.addEventListener("input", analyze);
+  analyze();
+})();
+</script>
+</body>
+</html>
